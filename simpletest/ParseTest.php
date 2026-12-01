@@ -72,6 +72,12 @@ class ParseTest extends SimpleTest {
     $this->assertParse(['%ha', ['a' => 1, 'b' => 'x']], "{$a}=? AND {$b}=?", [1, 'x']);
     $this->assertParse(['%ho', ['a' => 1, 'b' => 'x']], "{$a}=? OR {$b}=?", [1, 'x']);
 
+    // in a WHERE, null means IS NULL; an array isn't a valid value, and must not match NULL rows
+    $this->assertParse(['%ha', ['a' => null]], "{$a} IS NULL");
+    $this->assertParse(['%ha', ['a' => 1, 'b' => null]], "{$a}=? AND {$b} IS NULL", [1]);
+    $this->assertParse(['%ho', ['a' => null, 'b' => 'x']], "{$a} IS NULL OR {$b}=?", ['x']);
+    $this->assertParse(['%ha', ['a' => [1, 2]]], "{$a}=NULL");
+
     $this->assertThrows(function() { DB::parse('%li', 5); }, "Expected an array for arg 0 but didn't get one!");
     $this->assertThrows(function() { DB::parse('%ll?', [1, 2]); }, 'll? must be used with a list of assoc arrays');
     $this->assertThrows(function() { DB::parse('%ll?', [[1], [1, 2]]); }, 'all entries must be the same length');

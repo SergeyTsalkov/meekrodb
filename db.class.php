@@ -684,10 +684,16 @@ class MeekroDB {
     };
 
     // column => value pairs, joined by $glue (for SET, or WHERE with AND/OR)
-    $hash = function($arg, $glue) use ($join) {
+    // in a WHERE, null must become IS NULL, because "= NULL" never matches anything
+    $hash = function($arg, $glue, $is_where) use ($join) {
       $Queries = array();
       foreach ($arg as $key => $value) {
         $key = $this->formatName($key);
+        if ($is_where && is_null($value)) {
+          $Queries[] = new MeekroDBParsedQuery($key . ' IS NULL');
+          continue;
+        }
+
         $Query = $this->sanitize($value);
         $Queries[] = new MeekroDBParsedQuery($key . '=' . $Query->query, $Query->params);
       }
@@ -778,9 +784,9 @@ class MeekroDB {
 
         return $join($Master, ',');
       },
-      'hc' => function($arg) use ($hash) { return $hash($arg, ','); },
-      'ha' => function($arg) use ($hash) { return $hash($arg, ' AND '); },
-      'ho' => function($arg) use ($hash) { return $hash($arg, ' OR '); },
+      'hc' => function($arg) use ($hash) { return $hash($arg, ',', false); },
+      'ha' => function($arg) use ($hash) { return $hash($arg, ' AND ', true); },
+      'ho' => function($arg) use ($hash) { return $hash($arg, ' OR ', true); },
 
       $this->param_char => function($arg) {
         return new MeekroDBParsedQuery($this->param_char);

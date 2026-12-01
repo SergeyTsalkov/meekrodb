@@ -340,6 +340,11 @@ abstract class MeekroORM {
     }
     $primary_value = $this->getraw($primary_key);
 
+    // without a primary key value nothing can point at us, but rows with a null $foreign_key would match
+    if (is_null($primary_value)) {
+      return ($type == 'has_one') ? null : $class_name::Where('1=0');
+    }
+
     if ($type == 'has_one') {
       return $class_name::Search([$foreign_key => $primary_value]);
     }
@@ -374,6 +379,9 @@ abstract class MeekroORM {
       throw new MeekroORMException(sprintf("Load on %s must be called with %d parameters!", 
         static::class, count($keys)));
     }
+
+    // a null key doesn't identify a record (and Search() would look for IS NULL)
+    if (in_array(null, $values, true)) return null;
 
     return static::Search(array_combine($keys, $values));
   }
@@ -618,6 +626,9 @@ abstract class MeekroORM {
     }
     foreach ($primary_keys as $key) {
       $hash[$key] = $this->getraw($key);
+      if (is_null($hash[$key])) {
+        throw new MeekroORMException("$this can't be looked up: primary key $key is null");
+      }
     }
     return $hash;
   }

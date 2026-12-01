@@ -46,6 +46,14 @@ class Profile extends MeekroORM {
 
 class Membership extends MeekroORM {}
 
+// a nullable primary key, which only sqlite allows
+class Coupon extends MeekroORM {
+  static $_associations = [
+    'Profile' => ['type' => 'has_one', 'foreign_key' => 'bio'],
+    'Profiles' => ['type' => 'has_many', 'foreign_key' => 'bio', 'class_name' => 'Profile'],
+  ];
+}
+
 // primary key is (id, region): id is auto-increment, region has a default value
 class Ticket extends MeekroORM {}
 
@@ -123,6 +131,13 @@ class BasicOrmTest extends SimpleTest {
     $this->assert($this->names(User::SearchMany("SELECT * FROM users WHERE age>20 ORDER BY user_id")) === ['Abe', 'Cleo']);
     $this->assert(User::SearchMany(['name' => 'nobody']) === []);
     $this->assert(count(User::SearchMany()) === 4);
+
+    // null matches NULL columns
+    $this->assert(User::Search(['nickname' => null])->name === 'Cleo');
+    $this->assert(User::Search(['age' => 41, 'nickname' => null])->name === 'Cleo');
+    $this->assert(User::Search(['age' => 30, 'nickname' => null]) === null);
+    $this->assert($this->names(User::SearchMany(['employer_id' => null])) === ["Dana O'Neil"]);
+    $this->assert($this->names(User::where(['age' => 15, 'employer_id' => null])) === ["Dana O'Neil"]);
 
     $User = User::Search("SELECT *, age+1 AS next_age FROM users WHERE user_id=1");
     $this->assert($User->name === 'Abe');
@@ -641,5 +656,28 @@ class BasicOrmTest extends SimpleTest {
     $Profile->Save();
     $this->assert(DB::queryFirstField("SELECT bio FROM profiles WHERE profile_id=2") === null);
     $this->assert(Profile::Load(2)->bio === '');
+  }
+
+  // * an object with a null primary key must never find, change or delete rows that have NULL there
+  function test_20_null_primary_key() {
+    if ($this->db_type != 'sqlite') return;
+    DB::query("CREATE TABLE coupons (code VARCHAR(255) NULL PRIMARY KEY, discount INTEGER NOT NULL DEFAULT 0)");
+    DB::insert('coupons', ['code' => null, 'discount' => 5]);
+
+    $this->assert(Coupon::Load(null) === null);
+
+    // Cleo's profile has a NULL bio
+    $Coupon = new Coupon();
+    $this->assert($Coupon->Profile === null);
+    $this->assert(count($Coupon->Profiles) === 0);
+    $this->assert(count($Coupon->Profiles->where(['user_id' => 3])) === 0);
+
+    $message = "primary key code is null";
+    $this->assertThrows(function() use ($Coupon) { $Coupon->Destroy(); }, $message);
+
+    $Loaded = Coupon::Search(['discount' => 5]);
+    $this->assertThrows(function() use ($Loaded) { $Loaded->update('discount', 6); }, $message);
+    $this->assertThrows(function() use ($Loaded) { $Loaded->reload(); }, $message);
+    $this->assert(DB::queryFirstColumn("SELECT discount FROM coupons") === ['5']);
   }
 }

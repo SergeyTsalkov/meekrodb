@@ -136,6 +136,13 @@ class BasicTest extends SimpleTest {
       30, '1970-01-03 00:00:00', [1]);
     $this->assert($affected === 1);
     DB::update('users', ['age' => 15], ['user_id' => 2]);
+
+    // null in the WHERE hash means IS NULL, but in the SET hash it's still an assignment
+    DB::insert('users', ['name' => 'Temp', 'nickname' => 'T']);
+    $this->assert(DB::update('users', ['nickname' => null], ['name' => 'Temp', 'employer_id' => null]) === 1);
+    $this->assert(DB::queryFirstField("SELECT nickname FROM users WHERE name='Temp'") === null);
+    $this->assert(DB::delete('users', ['name' => 'Temp', 'nickname' => null]) === 1);
+    $this->assert(DB::queryFirstField("SELECT COUNT(*) FROM users") === '4');
   }
 
   // * %t and %lt take DateTime objects or strings
