@@ -187,7 +187,7 @@ class BasicOrmTest extends SimpleTest {
   // * dirtyhash() has the changed fields, as they'll be saved
   // * update() saves only the fields it's given, leaving other changes unsaved
   // * reload() discards unsaved changes
-  // * primary keys can't be changed, and fresh objects can't be updated or reloaded
+  // * primary keys can't be changed, and fresh objects can't be updated, reloaded or destroyed
   function test_03_dirty_and_update() {
     $User = User::Load(1);
     $this->assert($User->dirtyhash() === []);
@@ -211,6 +211,7 @@ class BasicOrmTest extends SimpleTest {
     $this->assertThrows(function() use ($User) { $User->user_id = 2; }, "Can't update primary key!");
     $this->assertThrows(function() { (new User())->update('age', 1); }, 'Unable to update(): record is fresh');
     $this->assertThrows(function() { (new User())->reload(); }, "Can't reload unsaved record!");
+    $this->assertThrows(function() { (new User())->Destroy(); }, 'Unable to destroy(): record is fresh');
   }
 
   // * an empty object can be saved, getting the columns' defaults
@@ -673,11 +674,10 @@ class BasicOrmTest extends SimpleTest {
     $this->assert(count($Coupon->Profiles->where(['user_id' => 3])) === 0);
 
     $message = "primary key code is null";
-    $this->assertThrows(function() use ($Coupon) { $Coupon->Destroy(); }, $message);
-
     $Loaded = Coupon::Search(['discount' => 5]);
     $this->assertThrows(function() use ($Loaded) { $Loaded->update('discount', 6); }, $message);
     $this->assertThrows(function() use ($Loaded) { $Loaded->reload(); }, $message);
+    $this->assertThrows(function() use ($Loaded) { $Loaded->Destroy(); }, $message);
     $this->assert(DB::queryFirstColumn("SELECT discount FROM coupons") === ['5']);
   }
 }

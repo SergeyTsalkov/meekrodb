@@ -611,6 +611,10 @@ abstract class MeekroORM {
   }
 
   public function destroy() {
+    if ($this->isFresh()) {
+      throw new MeekroORMException("Unable to destroy(): record is fresh");
+    }
+
     $this->_orm_in_transaction(function() {
       $this->_orm_run_callback('_pre_destroy');
       static::_orm_query('query', 'DELETE FROM :b WHERE :ha', static::_tablename(), $this->_whereHash());
