@@ -463,4 +463,27 @@ class TransactionTest extends SimpleTest {
 
     DB::$nested_transactions = false;
   }
+
+  // * without nested_transactions, transaction() refuses to run inside another transaction, and
+  //   leaves that one alone; the same goes for an ORM save that uses a transaction
+  function test_14_transaction_not_nested() {
+    $this->setAge(100);
+    $User = ChainedUser::Load(1);
+    $User->_use_transactions = true;
+    $User->age = 120;
+
+    $inner = [
+      function() { DB::transaction(function() { $this->setAge(120); }); },
+      function() use ($User) { $User->Save(); },
+    ];
+    foreach ($inner as $fn) {
+      DB::startTransaction();
+      $this->setAge(110);
+      $this->assertThrows($fn, 'unless nested_transactions is on');
+      $this->assert(DB::transactionDepth() === 1);
+      $this->assert($this->age() === '110');
+      DB::rollback();
+      $this->assert($this->age() === '100');
+    }
+  }
 }

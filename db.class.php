@@ -329,6 +329,11 @@ class MeekroDB {
   // run $fn in a transaction (a savepoint, if we're already in one): commit and return its result,
   // or roll back and rethrow if it throws
   public function transaction(callable $fn) {
+    // without savepoints, starting another transaction would commit the one we're in (on mysql)
+    if (! $this->nested_transactions && $this->nested_transactions_count > 0) {
+      throw new MeekroDBException("transaction() can't run inside another transaction unless nested_transactions is on");
+    }
+
     $depth = $this->startTransaction();
 
     try {
