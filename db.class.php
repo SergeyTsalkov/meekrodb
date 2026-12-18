@@ -89,6 +89,7 @@ class DB {
   // configure workings
   public static $param_char = '%';
   public static $named_param_seperator = '_';
+  // TODO (next major version): turn this on by default, so that a second startTransaction() makes a savepoint
   public static $nested_transactions = false;
   public static $reconnect_after = 14400;
   public static $logfile;
@@ -307,6 +308,9 @@ class MeekroDB {
       $this->_query('startTransaction', "SAVEPOINT LEVEL{$this->nested_transactions_count}");
       $this->nested_transactions_count++;
     } else {
+      // TODO (next major version): throw if nested_transactions_count > 0, like transaction() does. Right now,
+      // mysql will silently commit the transaction we're in. The message should name both ways out: turn on
+      // nested_transactions, or call rollback() if an earlier transaction was left open by mistake
       $this->_query('startTransaction', $start_transaction);
       $this->nested_transactions_count = 1;
     }

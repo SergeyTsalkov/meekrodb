@@ -111,6 +111,10 @@ $order_id = DB::transaction(function() {
 });
 ```
 
+If `DB::$nested_transactions` is off (the default), don't call `DB::startTransaction()` when you're 
+already in a transaction: on MySQL, that silently commits the first one. Turn on nested transactions, or 
+use `DB::transaction()`, which will throw an exception instead.
+
 **Recovering from errors:** Some database errors, such as deadlocks, make the server roll back the 
 entire transaction, not just the innermost level. MeekroDB detects the common cases, but after a 
 database error `DB::transactionDepth()` is only a best effort. If your script keeps running after an 
