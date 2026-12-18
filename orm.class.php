@@ -1020,4 +1020,4 @@ class MeekroORMScope implements ArrayAccess, Iterator, Countable {
   }
 }
 
-class MeekroORMException extends Exception { }
+class MeekroORMException extends MeekroDBException { }

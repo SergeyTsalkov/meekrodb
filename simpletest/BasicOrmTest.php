@@ -448,6 +448,7 @@ class BasicOrmTest extends SimpleTest {
   }
 
   // * a callback that returns false throws, and stops the save or destroy
+  // * the exception is a MeekroORMException, which can also be caught as a MeekroDBException
   function test_12_callback_returns_false() {
     $count = function() { return DB::queryFirstField("SELECT COUNT(*) FROM users"); };
 
@@ -455,7 +456,8 @@ class BasicOrmTest extends SimpleTest {
       LoggedUser::$fail_in = $callback;
       $User = new LoggedUser();
       $User->name = 'Zed';
-      $this->assertThrows(function() use ($User) { $User->Save(); }, "$callback returned false");
+      $e = $this->assertThrows(function() use ($User) { $User->Save(); }, "$callback returned false");
+      $this->assert($e instanceof MeekroORMException && $e instanceof MeekroDBException);
       $this->assert($User->isFresh());
       $this->assert($count() == 4);
     }
