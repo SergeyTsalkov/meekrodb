@@ -125,4 +125,26 @@ class ParseTest extends SimpleTest {
       DB::$named_param_seperator = '_';
     }
   }
+
+  // * %t, %lt, %? and insert() take a DateTime or DateTimeImmutable; %t and %lt also take a date string
+  //   or an int unixtime
+  // * %t and %lt throw if they can't understand the date
+  function test_6_dates() {
+    foreach ([new DateTime('2020-01-02 03:04:05'), new DateTimeImmutable('2020-01-02 03:04:05')] as $date) {
+      $this->assert(DB::parse('%t', $date)->params === ['2020-01-02 03:04:05']);
+      $this->assert(DB::parse('%lt', [$date])->params === ['2020-01-02 03:04:05']);
+      $this->assert(DB::parse('%?', $date)->params === ['2020-01-02 03:04:05']);
+    }
+    $this->assert(DB::parse('%t', 'Jan 2 2020 3:04:05am')->params === ['2020-01-02 03:04:05']);
+
+    $time = strtotime('2020-01-02 03:04:05');
+    $this->assert(DB::parse('%t', $time)->params === ['2020-01-02 03:04:05']);
+    $this->assert(DB::parse('%lt', [$time, '2020-01-02'])->params === ['2020-01-02 03:04:05', '2020-01-02 00:00:00']);
+    $this->assert(DB::parse('%t', "@$time")->params === ['2020-01-02 03:04:05']);
+
+    foreach (['not a date', '', 1577934245.5, true] as $bad) {
+      $this->assertThrows(function() use ($bad) { DB::parse('%t', $bad); }, 'Expected a DateTime, date string, or unixtime');
+    }
+    $this->assertThrows(function() { DB::parse('%lt', ['2020-01-01', 'not a date']); }, 'not a date');
+  }
 }

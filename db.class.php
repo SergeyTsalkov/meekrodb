@@ -898,18 +898,23 @@ class MeekroDB {
   }
 
   protected function sanitizeTS($ts) {
-    if (is_string($ts)) {
-      return date('Y-m-d H:i:s', strtotime($ts));
-    }
-    else if ($ts instanceof DateTime) {
+    if ($ts instanceof DateTimeInterface) {
       return $ts->format('Y-m-d H:i:s');
     }
-    return '';
+    if (is_null($ts)) return '';
+
+    if (is_int($ts)) $time = $ts; // unixtime
+    else $time = is_string($ts) ? strtotime($ts) : false;
+
+    if ($time === false) {
+      throw new MeekroDBException("Expected a DateTime, date string, or unixtime, but got: " . json_encode($ts));
+    }
+    return date('Y-m-d H:i:s', $time);
   }
 
   protected function sanitize($input) {
     if (is_object($input)) {
-      if ($input instanceof DateTime) {
+      if ($input instanceof DateTimeInterface) {
         return new MeekroDBParsedQuery('?', array($input->format('Y-m-d H:i:s')));
       }
       if ($input instanceof MeekroDBParsedQuery) {
