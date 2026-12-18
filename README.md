@@ -93,6 +93,14 @@ DB::commit(); // commit inner transaction
 // .. some queries..
 DB::commit(); // commit outer transaction
 ```
+
+**Recovering from errors:** Some database errors, such as deadlocks, make the server roll back the 
+entire transaction, not just the innermost level. MeekroDB detects the common cases, but after a 
+database error `DB::transactionDepth()` is only a best effort. If your script keeps running after an 
+error, the safest approach is to let the exception reach your outermost transaction, call 
+`DB::rollback(true)` there, and retry the whole transaction. Don't catch a deadlock in an inner 
+transaction and carry on: the earlier work is already gone, and later queries may be committed on 
+their own.
     
 ### Lots More - See: http://meekro.com/docs
 

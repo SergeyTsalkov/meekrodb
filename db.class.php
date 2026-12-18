@@ -336,6 +336,25 @@ class MeekroDB {
     return $this->nested_transactions_count;
   }
 
+  // some mysql errors mean that the server has already rolled back the whole transaction, savepoints
+  // included. Reset our depth to match, so rollback() sends a harmless ROLLBACK (not a ROLLBACK TO
+  // a savepoint that's gone, which would fail and hide this error), and the next startTransaction()
+  // starts a real transaction.
+  // We can't ask PDO::inTransaction(): an error doesn't update it, so it's still true after a deadlock.
+  // Not here: 1205 (lock wait timeout), which normally undoes only the failed statement.
+  // pgsql doesn't need this: its savepoints survive any error, even a deadlock.
+  protected function checkTransactionEnded(PDOException $e) {
+    $ended_by = array(
+      1213, // deadlock
+      1020, // record has changed since last read (mariadb, with innodb_snapshot_isolation)
+      1206, // lock table is full
+      2006, 2013, // lost connection
+    );
+    if ($this->db_type == 'mysql' && in_array($e->errorInfo[1] ?? null, $ended_by, true)) {
+      $this->nested_transactions_count = 0;
+    }
+  }
+
   public function query() {
     return $this->queryHelper(['assoc' => true, 'name' => 'query'], func_get_args());
   }
@@ -1112,6 +1131,7 @@ class MeekroDB {
     } catch (PDOException|MeekroDBException $e) {
 
       if ($e instanceof PDOException) {
+        $this->checkTransactionEnded($e);
         $Exception = MeekroDBException::fromException($e);
       } else {
         $Exception = $e;
@@ -1166,7 +1186,9 @@ class MeekroDB {
       $this->runHook('run_success', $hookHash);
     }
     
-    if ($opts_walk) return new MeekroDBWalk($result);
+    if ($opts_walk) {
+      return new MeekroDBWalk($result, function($e) { $this->checkTransactionEnded($e); });
+    }
     else if ($opts_raw) return $result;
     else if ($result) $result->closeCursor();
 
@@ -1346,14 +1368,22 @@ class MeekroDB {
 
 class MeekroDBWalk {
   protected $result;
+  protected $on_error;
 
-  function __construct(PDOStatement $result) {
+  // $on_error gets the PDOException if fetching a row fails, before it's thrown
+  function __construct(PDOStatement $result, $on_error = null) {
     $this->result = $result;
+    $this->on_error = $on_error;
   }
 
   function next() {
     if (!$this->result) return;
-    $row = $this->result->fetch(PDO::FETCH_ASSOC);
+    try {
+      $row = $this->result->fetch(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+      if ($this->on_error) call_user_func($this->on_error, $e);
+      throw $e;
+    }
     if ($row === false) $this->free();
     return $row;
   }
