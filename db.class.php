@@ -153,6 +153,7 @@ class MeekroDB {
   public $db_type = 'mysql';
   public $affected_rows = 0;
   public $nested_transactions_count = 0;
+  protected $pgsql_error = null; // last query error since the transaction started, see checkPgsqlAborted()
   public $last_query;
   public $last_query_at=0; // time of the last query, or of connecting if no query has run since
   protected $supports_cache = array();
@@ -313,17 +314,39 @@ class MeekroDB {
       // nested_transactions, or call rollback() if an earlier transaction was left open by mistake
       $this->_query('startTransaction', $start_transaction);
       $this->nested_transactions_count = 1;
+      $this->pgsql_error = null;
     }
 
     return $this->nested_transactions_count;
   }
   
   public function commit($all=false) {
+    // (committing a savepoint doesn't need this check: it fails by itself)
+    if ($all || $this->nested_transactions_count <= 1) $this->checkPgsqlAborted();
     return $this->endTransaction('commit', $all, 'RELEASE SAVEPOINT', 'COMMIT');
   }
 
   public function rollback($all=false) {
     return $this->endTransaction('rollback', $all, 'ROLLBACK TO SAVEPOINT', 'ROLLBACK');
+  }
+
+  // on pgsql, a failed query aborts the transaction (unless we go back to a savepoint), and COMMIT then
+  // rolls it all back without any error. If that's about to happen, roll back and throw instead.
+  // Only asks the server if a query has failed, so usually this costs nothing
+  protected function checkPgsqlAborted() {
+    if (is_null($this->pgsql_error)) return;
+
+    try {
+      $this->getForQuery(true)->query('SELECT 1');
+      return;
+    } catch (PDOException $e) {
+      // any other problem (like a lost connection) will make the COMMIT fail by itself
+      if ($e->getCode() !== '25P02') return;
+    }
+
+    $error = $this->pgsql_error;
+    $this->rollback(true);
+    throw new MeekroDBException("Can't commit: the transaction was rolled back, because a query in it failed: $error");
   }
 
   // commit or roll back every level at once
@@ -1175,6 +1198,8 @@ class MeekroDB {
 
       if ($e instanceof PDOException) {
         $this->checkTransactionEnded($e);
+        // 25P02 only means that an earlier query failed, and that's the error we want
+        if ($this->db_type == 'pgsql' && $e->getCode() !== '25P02') $this->pgsql_error = $e->getMessage();
         $Exception = MeekroDBException::fromException($e);
       } else {
         $Exception = $e;

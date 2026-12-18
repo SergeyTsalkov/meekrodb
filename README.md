@@ -122,6 +122,9 @@ error, the safest approach is to let the exception reach your outermost transact
 `DB::rollbackAll()` there, and retry the whole transaction. Don't catch a deadlock in an inner 
 transaction and carry on: the earlier work is already gone, and later queries may be committed on 
 their own.
+
+On PostgreSQL, any failed query does this, unless you roll back the inner transaction it was in. If you 
+ignore the error and commit anyway, the commit will throw an exception.
     
 ### Lots More - See: http://meekro.com/docs
 

@@ -486,4 +486,40 @@ class TransactionTest extends SimpleTest {
       $this->assert($this->age() === '100');
     }
   }
+
+  // * (pgsql) a failed query aborts the transaction, so if the error was ignored, commit(), commitAll()
+  //   and transaction() throw, instead of silently rolling back; the next transaction works
+  // * rolling back the level that the query was in is enough to fix it
+  function test_15_pgsql_aborted() {
+    if ($this->db_type != 'pgsql') return;
+    DB::$nested_transactions = true;
+    $this->setAge(100);
+
+    $ignore_error = function() {
+      $this->setAge(110);
+      $this->assertThrows(function() { DB::insert('users', ['user_id' => 1]); }, 'duplicate key');
+      $this->assertThrows(function() { $this->age(); }, 'transaction is aborted');
+    };
+    $cases = [
+      function() use ($ignore_error) { DB::startTransaction(); $ignore_error(); DB::commit(); },
+      function() use ($ignore_error) { DB::startTransaction(); DB::startTransaction(); $ignore_error(); DB::commitAll(); },
+      function() use ($ignore_error) { DB::transaction($ignore_error); },
+    ];
+    foreach ($cases as $fn) {
+      $e = $this->assertThrows($fn, "Can't commit");
+      $this->assert($this->match_set($e->getMessage(), ['duplicate key']));
+      $this->assert(DB::transactionDepth() === 0);
+      $this->assert($this->age() === '100');
+    }
+
+    DB::startTransaction();
+    $this->setAge(110);
+    DB::startTransaction();
+    $ignore_error();
+    DB::rollback();
+    $this->assert(DB::commit() === 0);
+    $this->assert($this->age() === '110');
+
+    DB::$nested_transactions = false;
+  }
 }
