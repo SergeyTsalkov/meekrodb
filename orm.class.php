@@ -252,15 +252,16 @@ abstract class MeekroORM {
     // become a negative unixtime
     if (!$is_nullable && is_null($value)) $value = '1970-01-03 00:00:00';
     if ($value instanceof \DateTimeInterface) {
-      // microseconds only if the column can store them: otherwise mysql would round to the nearest second
-      // e.g. "datetime(6)"; on pgsql, "timestamp without time zone" can always store them
-      $type = strtolower(static::_orm_struct()->column_dbtype($key) ?? '');
-      $has_fraction = preg_match('/\([1-6]\)/', $type) || strpos($type, 'time zone') !== false;
+      $Struct = static::_orm_struct();
+      $string = $value->format('Y-m-d H:i:s');
 
-      $format = 'Y-m-d H:i:s';
-      if ($has_fraction && $value->format('u') !== '000000') $format .= '.u';
-      if ($type == 'timestamp with time zone') $format .= 'P';
-      return $value->format($format);
+      // only as many digits as the column can store: otherwise the database might round it, and
+      // searching for the same date wouldn't find it
+      $fraction = substr($value->format('u'), 0, $Struct->column_fraction_digits($key));
+      if (intval($fraction) > 0) $string .= ".{$fraction}";
+
+      if ($Struct->column_has_offset($key)) $string .= $value->format('P');
+      return $string;
     }
     return $value;
   }
@@ -727,10 +728,16 @@ class MeekroORMTable {
     return $this->struct[$column]->simpletype;
   }
 
-  // the type as the database describes it, e.g. "datetime(6)"
-  function column_dbtype($column) {
-    if (! $this->has($column)) return;
-    return $this->struct[$column]->type;
+  // datetime columns: how many digits can be stored after the seconds
+  function column_fraction_digits($column) {
+    if (! $this->has($column)) return 0;
+    return $this->struct[$column]->fraction_digits;
+  }
+
+  // datetime columns: true for "timestamp with time zone" on pgsql
+  function column_has_offset($column) {
+    if (! $this->has($column)) return false;
+    return $this->struct[$column]->has_offset;
   }
 
   function column_nullable($column) {
@@ -770,6 +777,7 @@ class MeekroORMTable {
       $Column->is_autoincrement = (($hash['extra'] ?? '') == 'auto_increment');
       $Column->type = $hash['type'];
       $Column->simpletype = $this->table_struct_simpletype($hash['type']);
+      $Column->fraction_digits = $this->table_struct_fraction_digits($hash['type']);
       $struct[$name] = $Column;
     }
 
@@ -789,6 +797,7 @@ class MeekroORMTable {
       $Column->is_primary = ($hash['pk'] > 0);
       $Column->type = $hash['type'];
       $Column->simpletype = $this->table_struct_simpletype($hash['type']);
+      $Column->fraction_digits = $this->table_struct_fraction_digits($hash['type']);
       $Column->is_autoincrement = ($Column->is_primary && $has_autoincrement);
       $struct[$name] = $Column;
     }
@@ -803,6 +812,8 @@ class MeekroORMTable {
       $Column->is_nullable = ($hash['is_nullable'] == 'YES');
       $Column->type = $hash['data_type'];
       $Column->simpletype = $this->table_struct_simpletype($Column->type);
+      $Column->fraction_digits = intval($hash['datetime_precision']);
+      $Column->has_offset = ($Column->type == 'timestamp with time zone');
       $Column->is_autoincrement = ($hash['column_default'] && substr($hash['column_default'], 0, 8) == 'nextval(');
       $Column->is_primary = false;
       $struct[$name] = $Column;
@@ -829,6 +840,11 @@ class MeekroORMTable {
     }
 
     return $struct;
+  }
+
+  // "datetime(3)" => 3, "datetime" => 0
+  protected function table_struct_fraction_digits($type) {
+    return preg_match('/^(datetime|timestamp)\s*\((\d+)\)/i', $type, $matches) ? intval($matches[2]) : 0;
   }
 
   protected function table_struct_simpletype($type) {
@@ -866,6 +882,8 @@ class MeekroORMColumn {
   public $is_primary;
   public $is_nullable;
   public $is_autoincrement;
+  public $fraction_digits = 0; // for datetime columns
+  public $has_offset = false;  // for datetime columns
 }
 
 class MeekroORMScope implements ArrayAccess, Iterator, Countable {

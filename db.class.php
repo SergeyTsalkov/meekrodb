@@ -671,7 +671,7 @@ class MeekroDB {
     else if ($db_type == 'pgsql') {
       // the same table name can exist in several schemas: use the one an unqualified query would
       // reach, i.e. the first one on search_path
-      $query = 'SELECT column_name, data_type, is_nullable, column_default 
+      $query = 'SELECT column_name, data_type, is_nullable, column_default, datetime_precision
         FROM information_schema.columns WHERE table_name=:s
         AND table_schema = (
           SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

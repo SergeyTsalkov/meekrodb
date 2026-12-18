@@ -751,4 +751,19 @@ class BasicOrmTest extends SimpleTest {
     $this->assert(User::Search(['settings' => '{"size":"big"}'])->user_id === 2);
     $this->assert(count(User::where(['settings' => ['size' => 'big']])) === 1);
   }
+
+  // * dates are cut to what the column can store, and not rounded, so that Search() can find them
+  function test_23_datetime_precision() {
+    $date = new DateTime('2026-05-06 07:08:09.987654');
+    $Event = new Event();
+    $Event->whole_at = $date;
+    $Event->milli_at = $date;
+    $Event->Save();
+
+    $row = DB::queryFirstRow("SELECT whole_at, milli_at FROM events ORDER BY id DESC LIMIT 1");
+    $this->assert($row['whole_at'] === '2026-05-06 07:08:09');
+    $this->assert($row['milli_at'] === '2026-05-06 07:08:09.987');
+    $this->assert(Event::Search(['whole_at' => $date])->id === $Event->id);
+    $this->assert(Event::Search(['milli_at' => $date])->id === $Event->id);
+  }
 }

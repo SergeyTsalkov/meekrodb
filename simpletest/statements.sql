@@ -120,6 +120,8 @@ CREATE TABLE events (
   id SERIAL PRIMARY KEY,
   name VARCHAR(255) NOT NULL DEFAULT '',
   happened_at TIMESTAMP NULL,
+  whole_at TIMESTAMP(0) NULL,
+  milli_at TIMESTAMP(3) NULL,
   zoned_at TIMESTAMP WITH TIME ZONE NULL
 )
 
@@ -127,5 +129,7 @@ CREATE TABLE events (
 CREATE TABLE events (
   id {{AUTOKEY}},
   name VARCHAR(255) NOT NULL DEFAULT '',
-  happened_at DATETIME(6) NULL
+  happened_at DATETIME(6) NULL,
+  whole_at DATETIME NULL,
+  milli_at DATETIME(3) NULL
 )
