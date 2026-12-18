@@ -77,19 +77,7 @@ abstract class MeekroORM {
       ? $this->_use_transactions
       : $mdb->nested_transactions;
 
-    if (! $use_transactions) return $fn();
-
-    $mdb->startTransaction();
-    $have_committed = false;
-
-    try {
-      $result = $fn();
-      $mdb->commit();
-      $have_committed = true;
-      return $result;
-    } finally {
-      if (! $have_committed) $mdb->rollback();
-    }
+    return $use_transactions ? $mdb->transaction($fn) : $fn();
   }
 
   // -------------- STATE AND DIRTY TRACKING

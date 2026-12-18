@@ -423,4 +423,26 @@ class TransactionTest extends SimpleTest {
 
     DB::$nested_transactions = false;
   }
+
+  // * if the commit of a nested ORM save fails, only the save is rolled back, not the outer transaction
+  function test_13_orm_failed_commit() {
+    DB::$nested_transactions = true;
+    $this->setAge(100);
+
+    DB::startTransaction();
+    $this->setAge(110);
+    $User = ChainedUser::Load(1);
+    $User->age = 120;
+    $hook_id = DB::addHook('pre_run', function($hash) {
+      if ($hash['func_name'] === 'commit') return 'NONSENSE';
+    });
+    $this->assertThrows(function() use ($User) { $User->Save(); }, 'syntax');
+    DB::removeHook('pre_run', $hook_id);
+    $this->assert(DB::transactionDepth() === 1);
+    $this->assert($this->age() === '110');
+    DB::commit();
+    $this->assert($this->age() === '110');
+
+    DB::$nested_transactions = false;
+  }
 }
