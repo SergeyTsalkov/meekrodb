@@ -96,8 +96,9 @@ class TransactionTest extends SimpleTest {
     DB::$nested_transactions = false;
   }
 
-  // * rollback(true) rolls back every level at once
-  function test_3_rollback_all() {
+  // * rollback(true) and rollbackAll() roll back every level at once, and commit(true) and
+  //   commitAll() commit every level
+  function test_3_all_levels() {
     DB::$nested_transactions = true;
 
     $this->setAge(200);
@@ -107,6 +108,23 @@ class TransactionTest extends SimpleTest {
     $this->setAge(400);
     $this->assert(DB::rollback(true) === 0);
     $this->assert($this->age() === '200');
+
+    $ends = [
+      // [end every level, the age afterwards]
+      [function() { return DB::rollbackAll(); }, '200'],
+      [function() { return DB::commit(true); }, '400'],
+      [function() { return DB::commitAll(); }, '400'],
+    ];
+    foreach ($ends as list($end, $age)) {
+      $this->setAge(200);
+      DB::startTransaction();
+      $this->setAge(300);
+      DB::startTransaction();
+      $this->setAge(400);
+      $this->assert($end() === 0);
+      $this->assert(DB::transactionDepth() === 0);
+      $this->assert($this->age() === $age);
+    }
 
     DB::$nested_transactions = false;
   }

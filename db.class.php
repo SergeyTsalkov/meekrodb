@@ -49,6 +49,8 @@ if (! extension_loaded('pdo')) {
  * @method static int startTransaction()
  * @method static int commit()
  * @method static int rollback()
+ * @method static int commitAll()
+ * @method static int rollbackAll()
  * @method static mixed transaction(callable $fn)
  * @method static int transactionDepth()
  * 
@@ -319,6 +321,10 @@ class MeekroDB {
   public function rollback($all=false) {
     return $this->endTransaction('rollback', $all, 'ROLLBACK TO SAVEPOINT', 'ROLLBACK');
   }
+
+  // commit or roll back every level at once
+  public function commitAll() { return $this->commit(true); }
+  public function rollbackAll() { return $this->rollback(true); }
 
   // run $fn in a transaction (a savepoint, if we're already in one): commit and return its result,
   // or roll back and rethrow if it throws
