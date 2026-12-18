@@ -94,6 +94,23 @@ DB::commit(); // commit inner transaction
 DB::commit(); // commit outer transaction
 ```
 
+Or let `DB::transaction()` do it for you. It commits when your function returns, and passes along the
+return value. If your function throws anything, it rolls back and rethrows. To roll back, throw:
+returning `false` still commits. It also throws if your function returns but the transaction is no
+longer there to commit, which can happen if you catch a deadlock and carry on.
+```php
+DB::$nested_transactions = true; // needed to put one transaction() inside another
+$order_id = DB::transaction(function() {
+  DB::insert('orders', ['customer' => 'Joe']);
+  $order_id = DB::insertId();
+
+  DB::transaction(function() use ($order_id) { // inner transaction
+    DB::insert('order_items', ['order_id' => $order_id, 'item' => 'Hat']);
+  });
+  return $order_id;
+});
+```
+
 **Recovering from errors:** Some database errors, such as deadlocks, make the server roll back the 
 entire transaction, not just the innermost level. MeekroDB detects the common cases, but after a 
 database error `DB::transactionDepth()` is only a best effort. If your script keeps running after an 

@@ -49,6 +49,7 @@ if (! extension_loaded('pdo')) {
  * @method static int startTransaction()
  * @method static int commit()
  * @method static int rollback()
+ * @method static mixed transaction(callable $fn)
  * @method static int transactionDepth()
  * 
  * @link https://meekro.com/docs/hooks.html
@@ -317,6 +318,33 @@ class MeekroDB {
 
   public function rollback($all=false) {
     return $this->endTransaction('rollback', $all, 'ROLLBACK TO SAVEPOINT', 'ROLLBACK');
+  }
+
+  // run $fn in a transaction (a savepoint, if we're already in one): commit and return its result,
+  // or roll back and rethrow if it throws
+  public function transaction(callable $fn) {
+    $depth = $this->startTransaction();
+
+    try {
+      $result = $fn();
+      if ($this->nested_transactions_count !== $depth) {
+        // e.g. $fn caught a deadlock and kept going: its earlier work is gone, so don't claim success
+        throw new MeekroDBException(sprintf("transaction() can't commit: the transaction depth went " .
+          "from %d to %d. Either a start, commit or rollback inside it was unmatched, or an error that " .
+          "ended the whole transaction (like a deadlock) was caught and ignored",
+          $depth, $this->nested_transactions_count));
+      }
+      $this->commit();
+      return $result;
+    } catch (Throwable $e) {
+      // roll back our own level, even if $fn left others open inside it, or if it was commit()
+      // that failed (which has already lowered the depth). 0 means there are no levels left to
+      // go back to, so rollback() sends a plain ROLLBACK
+      if ($this->nested_transactions_count > 0) $this->nested_transactions_count = $depth;
+
+      // throwing from finally means that $e gets out even if rollback() fails too
+      try { $this->rollback(); } finally { throw $e; }
+    }
   }
 
   // shared by commit() and rollback(): ends the innermost savepoint if we're still nested

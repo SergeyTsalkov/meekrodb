@@ -234,4 +234,193 @@ class TransactionTest extends SimpleTest {
 
     DB::$nested_transactions = false;
   }
+
+  // run DB::transaction($fn), and return what it throws (assertThrows() doesn't catch Errors)
+  function transactionThrows(callable $fn) {
+    try {
+      DB::transaction($fn);
+    } catch (Throwable $e) {
+      return $e;
+    }
+    $this->fail("expected transaction() to throw");
+  }
+
+  // * transaction() commits when the function returns, and returns its result, even a false or null
+  // * it rolls back when the function throws, and rethrows the same exception or Error
+  function test_8_transaction() {
+    foreach (['result', false, null] as $i => $value) {
+      $result = DB::transaction(function() use ($i, $value) {
+        $this->assert(DB::transactionDepth() === 1);
+        $this->setAge(100 + $i);
+        return $value;
+      });
+      $this->assert($result === $value);
+      $this->assert(DB::lastQuery() === 'COMMIT');
+      $this->assert(DB::transactionDepth() === 0);
+      $this->assert($this->age() === (string) (100 + $i));
+    }
+
+    foreach ([new Exception('oops'), new Error('oops')] as $thrown) {
+      $e = $this->transactionThrows(function() use ($thrown) {
+        $this->setAge(200);
+        throw $thrown;
+      });
+      $this->assert($e === $thrown);
+      $this->assert(DB::transactionDepth() === 0);
+      $this->assert($this->age() === '102');
+    }
+  }
+
+  // * nested, transaction() is a savepoint: it can fail without undoing the outer transaction,
+  //   even if its function left another level open
+  // * an outer failure undoes an inner transaction() that was committed
+  function test_9_transaction_nested() {
+    DB::$nested_transactions = true;
+    $this->setAge(100);
+
+    DB::transaction(function() {
+      $this->setAge(110);
+      $result = DB::transaction(function() {
+        $this->assert(DB::transactionDepth() === 2);
+        $this->setAge(120);
+        return 'inner';
+      });
+      $this->assert($result === 'inner');
+      $this->assert(DB::transactionDepth() === 1);
+      $this->assert($this->age() === '120');
+
+      $this->transactionThrows(function() {
+        $this->setAge(130);
+        DB::startTransaction();
+        $this->setAge(140);
+        throw new Exception('oops');
+      });
+      $this->assert(DB::transactionDepth() === 1);
+      $this->assert($this->age() === '120');
+    });
+    $this->assert(DB::transactionDepth() === 0);
+    $this->assert($this->age() === '120');
+
+    $this->transactionThrows(function() {
+      DB::transaction(function() { $this->setAge(130); });
+      throw new Exception('oops');
+    });
+    $this->assert(DB::transactionDepth() === 0);
+    $this->assert($this->age() === '120');
+
+    DB::$nested_transactions = false;
+  }
+
+  // * if the rollback fails too, the original exception is still the one thrown
+  // * if the commit fails, that level (and only that level) is rolled back
+  function test_10_transaction_failures() {
+    DB::$nested_transactions = true;
+    $this->setAge(100);
+
+    $thrown = new Exception('oops');
+    $e = $this->transactionThrows(function() use ($thrown) {
+      $e = $this->transactionThrows(function() use ($thrown) {
+        DB::query("RELEASE SAVEPOINT LEVEL1"); // so there's nothing to roll back to
+        throw $thrown;
+      });
+      $this->assert($e === $thrown);
+      $this->assert($e->getPrevious() instanceof MeekroDBException); // from the rollback
+      $this->assert(DB::transactionDepth() === 1);
+      throw $e;
+    });
+    $this->assert($e === $thrown);
+    $this->assert(DB::transactionDepth() === 0);
+
+    $fail_commit = function(callable $fn) {
+      $hook_id = DB::addHook('pre_run', function($hash) {
+        if ($hash['func_name'] === 'commit') return 'NONSENSE';
+      });
+      $e = $this->transactionThrows($fn);
+      DB::removeHook('pre_run', $hook_id);
+      $this->assert($e instanceof MeekroDBException && $e->getQuery() === 'NONSENSE');
+    };
+
+    DB::transaction(function() use ($fail_commit) {
+      $this->setAge(110);
+      $fail_commit(function() { $this->setAge(120); });
+      $this->assert(DB::transactionDepth() === 1);
+      $this->assert($this->age() === '110');
+    });
+    $this->assert($this->age() === '110');
+
+    $fail_commit(function() { $this->setAge(120); });
+    $this->assert(DB::transactionDepth() === 0);
+    $this->assert($this->age() === '110');
+    $this->assert(DB::transaction(function() { return DB::transactionDepth(); }) === 1);
+
+    DB::$nested_transactions = false;
+  }
+
+  // * if the function returns at a different depth than it started at, transaction() throws
+  function test_11_transaction_depth_changed() {
+    DB::$nested_transactions = true;
+    $this->setAge(100);
+
+    // a level left open: ours is rolled back, and the outer transaction carries on
+    DB::transaction(function() {
+      $this->setAge(110);
+      $e = $this->transactionThrows(function() {
+        DB::startTransaction();
+        $this->setAge(120);
+      });
+      $this->assert($this->match_set($e->getMessage(), ['depth went from 2 to 3']));
+      $this->assert(DB::transactionDepth() === 1);
+    });
+    $this->assert($this->age() === '110');
+
+    // the transaction already ended
+    $e = $this->transactionThrows(function() {
+      $this->setAge(120);
+      DB::transaction(function() { DB::rollback(true); throw new Exception('oops'); });
+    });
+    $this->assert($e->getMessage() === 'oops'); // an exception of its own is left alone
+    $e = $this->transactionThrows(function() {
+      $this->setAge(120);
+      DB::rollback();
+    });
+    $this->assert($this->match_set($e->getMessage(), ['depth went from 1 to 0']));
+    $this->assert(DB::transactionDepth() === 0);
+    $this->assert($this->age() === '110');
+
+    DB::$nested_transactions = false;
+  }
+
+  // * (mysql) a deadlock gets out through nested transaction()s, and leaves the depth at 0
+  // * if the function catches the deadlock and returns, transaction() still throws
+  function test_12_transaction_deadlock() {
+    if ($this->db_type != 'mysql' || !extension_loaded('mysqli')) return;
+    DB::$nested_transactions = true;
+
+    $e = $this->deadlock(function() {
+      DB::transaction(function() {
+        DB::transaction(function() {
+          DB::update('users', ['age' => 200], ['user_id' => 2]);
+        });
+      });
+    });
+    $this->assert($e instanceof MeekroDBException && $e->getCode() === 1213);
+    $this->assert($e->getPrevious() instanceof PDOException);
+    $this->assertTransactionEnded();
+
+    $this->deadlock(function() {
+      $deadlock = null;
+      $e = $this->transactionThrows(function() use (&$deadlock) {
+        try {
+          DB::update('users', ['age' => 200], ['user_id' => 2]);
+        } catch (MeekroDBException $e) {
+          $deadlock = $e;
+        }
+      });
+      $this->assert($this->match_set($e->getMessage(), ['depth went from 2 to 0']));
+      throw $deadlock;
+    });
+    $this->assertTransactionEnded();
+
+    DB::$nested_transactions = false;
+  }
 }
