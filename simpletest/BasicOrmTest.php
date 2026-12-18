@@ -56,6 +56,7 @@ class Coupon extends MeekroORM {
 
 // primary key is (id, region): id is auto-increment, region has a default value
 class Ticket extends MeekroORM {}
+class Event extends MeekroORM {}
 
 // the users table again, with no column types declared: they all come from the table itself
 class UserRow extends MeekroORM {
@@ -681,5 +682,73 @@ class BasicOrmTest extends SimpleTest {
     $this->assertThrows(function() use ($Loaded) { $Loaded->reload(); }, $message);
     $this->assertThrows(function() use ($Loaded) { $Loaded->Destroy(); }, $message);
     $this->assert(DB::queryFirstColumn("SELECT discount FROM coupons") === ['5']);
+  }
+
+  // * dates with microseconds load, and keep them when saved, if the column can store them
+  // * (pgsql) so do dates with a time zone, and they stay the same moment
+  // * a DateTimeImmutable can be saved
+  function test_21_datetime_microseconds() {
+    DB::query($this->get_sql('create_events'));
+    DB::insert('events', ['happened_at' => '2026-01-02 03:04:05.123456']);
+
+    $Event = Event::Load(1);
+    $this->assert($Event->happened_at->format('Y-m-d H:i:s.u') === '2026-01-02 03:04:05.123456');
+    $this->assert($Event->dirtyhash() === []);
+
+    $Event->happened_at->modify('+1 day');
+    $Event->Save();
+    $this->assert(DB::queryFirstField("SELECT happened_at FROM events") === '2026-01-03 03:04:05.123456');
+
+    $Event->happened_at = new DateTimeImmutable('2026-02-03 04:05:06.5');
+    $Event->Save();
+    $this->assert(Event::Load(1)->happened_at->format('Y-m-d H:i:s.u') === '2026-02-03 04:05:06.500000');
+
+    $Event->happened_at = new DateTime('2026-02-03 04:05:06');
+    $Event->Save();
+    $this->assert(Event::Load(1)->happened_at->format('Y-m-d H:i:s.u') === '2026-02-03 04:05:06.000000');
+
+    if ($this->db_type == 'pgsql') {
+      $date = new DateTime('2026-01-02 03:04:05.25', new DateTimeZone('Asia/Kolkata'));
+      $Event->zoned_at = $date;
+      $Event->Save();
+      $this->assert(Event::Load(1)->zoned_at == $date);
+      $this->assert(Event::Search(['zoned_at' => $date]) !== null);
+    }
+
+    // except on pgsql, this column is for whole seconds only
+    $User = User::Load(1);
+    $User->signed_up_at = new DateTime('2026-01-02 03:04:05.9');
+    $User->Save();
+    $expected = ($this->db_type == 'pgsql') ? '2026-01-02 03:04:05.9' : '2026-01-02 03:04:05';
+    $this->assert(DB::queryFirstField("SELECT signed_up_at FROM users WHERE user_id=1") === $expected);
+  }
+
+  // * Search(), SearchMany() and where() with a hash convert dates and json data like save() does
+  // * values that are already in database form, null and sqleval() still work
+  // * a DateTime still works for a column that isn't a datetime
+  function test_22_search_converts_values() {
+    $date = new DateTime('2026-03-04 05:06:07.89');
+    $Event = new Event();
+    $Event->name = '2026-03-04 05:06:07';
+    $Event->happened_at = $date;
+    $Event->Save();
+
+    $this->assert(Event::Search(['happened_at' => $date])->id === $Event->id);
+    $this->assert(count(Event::SearchMany(['happened_at' => DateTimeImmutable::createFromMutable($date)])) === 1);
+    $this->assert(count(Event::where(['happened_at' => $date])) === 1);
+    $this->assert(Event::Search(['happened_at' => '2026-03-04 05:06:07.890000'])->id === $Event->id);
+    $this->assert(Event::Search(['name' => $date])->id === $Event->id);
+    $this->assert(Event::Search(['name' => DB::sqleval("'2026-03-04 05:06:07'")])->id === $Event->id);
+
+    $Event->happened_at = null;
+    $Event->Save();
+    $this->assert(Event::Search(['happened_at' => null])->id === $Event->id);
+
+    $User = User::Load(2);
+    $User->settings = ['size' => 'big'];
+    $User->Save();
+    $this->assert(User::Search(['settings' => ['size' => 'big']])->user_id === 2);
+    $this->assert(User::Search(['settings' => '{"size":"big"}'])->user_id === 2);
+    $this->assert(count(User::where(['settings' => ['size' => 'big']])) === 1);
   }
 }

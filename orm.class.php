@@ -251,13 +251,28 @@ abstract class MeekroORM {
     // we can't use 1970-01-01 00:00:00 because, depending on the local TIMESTAMP, it might
     // become a negative unixtime
     if (!$is_nullable && is_null($value)) $value = '1970-01-03 00:00:00';
-    if ($value instanceof \DateTime) return $value->format('Y-m-d H:i:s');
+    if ($value instanceof \DateTimeInterface) {
+      // microseconds only if the column can store them: otherwise mysql would round to the nearest second
+      // e.g. "datetime(6)"; on pgsql, "timestamp without time zone" can always store them
+      $type = strtolower(static::_orm_struct()->column_dbtype($key) ?? '');
+      $has_fraction = preg_match('/\([1-6]\)/', $type) || strpos($type, 'time zone') !== false;
+
+      $format = 'Y-m-d H:i:s';
+      if ($has_fraction && $value->format('u') !== '000000') $format .= '.u';
+      if ($type == 'timestamp with time zone') $format .= 'P';
+      return $value->format($format);
+    }
     return $value;
   }
   public function _unmarshal_type_datetime($key, $value) {
     if (is_null($value)) return null;
-    if ($value) return DateTime::createFromFormat('Y-m-d H:i:s', $value);
-    return $value;
+    if (! $value) return $value;
+
+    // with microseconds, if the column has them, and the UTC offset for pgsql's "timestamp with time zone"
+    foreach (['Y-m-d H:i:s', 'Y-m-d H:i:s.u', 'Y-m-d H:i:sP', 'Y-m-d H:i:s.uP'] as $format) {
+      if ($DateTime = DateTime::createFromFormat($format, $value)) return $DateTime;
+    }
+    return false;
   }
 
   public function _marshal_type_string($key, $value, $is_nullable) {
@@ -374,6 +389,27 @@ abstract class MeekroORM {
     return static::Search(array_combine($keys, $values));
   }
 
+  // prepare a hash of column => value for use in a WHERE: objects and arrays (DateTime, json data, custom
+  // types) are marshaled, so they match what save() stores. Plain values are left alone, because they might
+  // already be what's in the database, e.g. a json string
+  public static function _orm_search_hash(array $hash) {
+    $Obj = null;
+    foreach ($hash as $key => $value) {
+      if (!is_object($value) && !is_array($value)) continue;
+      if ($value instanceof MeekroDBParsedQuery) continue; // e.g. sqleval()
+
+      // these types only expect plain values, unless the field has its own method
+      // e.g. a DateTime can be used to search a DATE column, which has type string
+      $type = static::_orm_coltype($key);
+      $is_plain = (!$type || in_array($type, ['string', 'int', 'double', 'bool']));
+      if ($is_plain && !method_exists(static::class, "_marshal_field_{$key}")) continue;
+
+      if (! $Obj) $Obj = new static();
+      $hash[$key] = $Obj->_marshal($key, $value);
+    }
+    return $hash;
+  }
+
   private static function _Search($many, $query, ...$args) {
     // infer the table structure first in case we run FOUND_ROWS()
     static::_orm_struct();
@@ -383,7 +419,8 @@ abstract class MeekroORM {
       $limiter = $many ? '' : 'LIMIT 1';
 
       if ($query) {
-        $rows = static::_orm_query('query', 'SELECT * FROM :b WHERE :ha :l', $table, $query, $limiter);
+        $rows = static::_orm_query('query', 'SELECT * FROM :b WHERE :ha :l', $table,
+          static::_orm_search_hash($query), $limiter);
       } else {
         $rows = static::_orm_query('query', 'SELECT * FROM :b :l', $table, $limiter);
       }
@@ -690,6 +727,12 @@ class MeekroORMTable {
     return $this->struct[$column]->simpletype;
   }
 
+  // the type as the database describes it, e.g. "datetime(6)"
+  function column_dbtype($column) {
+    if (! $this->has($column)) return;
+    return $this->struct[$column]->type;
+  }
+
   function column_nullable($column) {
     if (! $this->has($column)) return;
     return $this->struct[$column]->is_nullable;
@@ -843,7 +886,7 @@ class MeekroORMScope implements ArrayAccess, Iterator, Countable {
     $this->invalidate();
 
     if (is_array($args[0])) {
-      $this->Where->add($this->query_cleanup(':ha'), $args[0]);
+      $this->Where->add($this->query_cleanup(':ha'), $this->class_name::_orm_search_hash($args[0]));
     } else {
       $this->Where->add(...$args);
     }

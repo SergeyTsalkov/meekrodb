@@ -113,3 +113,19 @@ CREATE TABLE tickets (
   name VARCHAR(255) NOT NULL DEFAULT '',
   PRIMARY KEY (id, region)
 )
+
+-- dates with microseconds, for BasicOrmTest
+-- name: create_events ; db: pgsql
+CREATE TABLE events (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(255) NOT NULL DEFAULT '',
+  happened_at TIMESTAMP NULL,
+  zoned_at TIMESTAMP WITH TIME ZONE NULL
+)
+
+-- name: create_events
+CREATE TABLE events (
+  id {{AUTOKEY}},
+  name VARCHAR(255) NOT NULL DEFAULT '',
+  happened_at DATETIME(6) NULL
+)
