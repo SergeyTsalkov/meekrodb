@@ -639,8 +639,8 @@ class MeekroDB {
       'l?' => function($arg) use ($t) { return $t->sanitize($arg, 'list'); },
       'll?' => function($arg) use ($t) { return $t->sanitize($arg, 'doublelist'); },
       'hc' => function($arg) use ($t) { return $t->sanitize($arg, 'hash'); },
-      'ha' => function($arg) use ($t) { return $t->sanitize($arg, 'hash', ' AND '); },
-      'ho' => function($arg) use ($t) { return $t->sanitize($arg, 'hash', ' OR '); },
+      'ha' => function($arg) use ($t) { return $t->sanitize($arg, 'hash', ' AND ', true); },
+      'ho' => function($arg) use ($t) { return $t->sanitize($arg, 'hash', ' OR ', true); },
 
       $this->param_char => function($arg) use ($t) { return $t->param_char; },
     );
@@ -822,7 +822,7 @@ class MeekroDB {
   /**
    * @internal has to be public for PHP 5.3 compatability
    */
-  public function sanitize($value, $type='basic', $hashjoin=', ') {
+  public function sanitize($value, $type='basic', $hashjoin=', ', $is_where=false) {
     if ($type == 'basic') {
       if (is_object($value)) {
         if ($value instanceof MeekroDBEval) return $value->text;
@@ -859,6 +859,12 @@ class MeekroDB {
       if (is_array($value)) {
         $pairs = array();
         foreach ($value as $k => $v) {
+          // in a WHERE, null must become IS NULL, because "= NULL" never matches anything
+          if ($is_where && is_null($v)) {
+            $pairs[] = $this->formatColumnName($k) . ' IS NULL';
+            continue;
+          }
+
           $pairs[] = $this->formatColumnName($k) . '=' . $this->sanitize($v);
         }
         
