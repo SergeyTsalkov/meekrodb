@@ -516,8 +516,14 @@ class MeekroDB {
       $var = '%ll?';
       foreach ($datas as $datum) {
         ksort($datum);
-        if (! $keys) $keys = array_keys($datum);
-        $values[] = array_values($datum);  
+        if (! $keys) {
+          $keys = array_keys($datum);
+        }
+        else if ($keys !== array_keys($datum)) {
+          throw new MeekroDBException("when inserting multiple rows at once, they must have the same keys");
+        }
+
+        $values[] = array_values($datum);
       }
       
     } else {
