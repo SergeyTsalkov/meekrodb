@@ -233,6 +233,27 @@ class BasicTest extends SimpleTest {
     $ct = DB::queryFirstField("SELECT COUNT(*) FROM accounts WHERE username=%s AND height=%d", 'gonesoon', '199.194');
     $this->assert(intval($ct) === 0);
   }
+
+  // * null in an array WHERE matches NULL, for update(), delete(), %ha and %ho
+  function test_4_2_1_null_in_where() {
+    DB::insert('accounts', array('username' => 'nullpass', 'password' => null));
+    $where = array('username' => 'nullpass', 'password' => null);
+
+    $ct = DB::queryFirstField("SELECT COUNT(*) FROM accounts WHERE %ha", $where);
+    $this->assert(intval($ct) === 1);
+
+    $ct = DB::queryFirstField("SELECT COUNT(*) FROM accounts WHERE %ho", array('username' => 'nosuchuser', 'password' => null));
+    $this->assert(intval($ct) === 1);
+
+    // null in the SET part still sets the column to NULL
+    $affected_rows = DB::update('accounts', array('favorite_word' => null), $where);
+    $this->assert($affected_rows === 1);
+    $row = DB::queryFirstRow("SELECT * FROM accounts WHERE username=%s", 'nullpass');
+    $this->assert($row['favorite_word'] === null);
+
+    $affected_rows = DB::delete('accounts', $where);
+    $this->assert($affected_rows === 1);
+  }
   
   function test_4_3_insertmany() {
     $ins[] = array(
