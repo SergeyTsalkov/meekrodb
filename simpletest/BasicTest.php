@@ -280,9 +280,27 @@ class BasicTest extends SimpleTest {
     $this->assert($rows[0]['password'] === NULL);
     $this->assert($rows[0]['user.age'] === '15');
   }
-  
-  
-  
+
+  // * when inserting multiple rows at once, they must all have the same keys
+  function test_4_4_insertmany_different_keys() {
+    $ins[] = array('username' => 'diffkeys1', 'password' => 'something');
+    $ins[] = array('username' => 'diffkeys2', 'favorite_word' => 'else');
+    $got_error = false;
+
+    try {
+      DB::insert('accounts', $ins);
+    } catch (MeekroDBException $e) {
+      if (substr_count($e->getMessage(), 'have the same keys')) {
+        $got_error = true;
+      }
+    }
+    $this->assert($got_error);
+
+    $ct = DB::queryFirstField("SELECT COUNT(*) FROM accounts WHERE username LIKE %ssb", 'diffkeys');
+    $this->assert(intval($ct) === 0);
+  }
+
+
   function test_5_insert_blobs() {
     DB::query("CREATE TABLE `store data` (
       `id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY ,
